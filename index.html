@@ -1,0 +1,1887 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>THE PERCEPTRON</title>
+  <style>
+    /* ═══════════════════════════════════════════════
+       ROOT & RESET
+       ═══════════════════════════════════════════════ */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg: #0a0a0a;
+      --bg-card: #111;
+      --amber: #ffb000;
+      --amber-dim: #996a00;
+      --amber-glow: rgba(255, 176, 0, 0.3);
+      --green: #00ff41;
+      --green-dim: #009926;
+      --green-glow: rgba(0, 255, 65, 0.3);
+      --red: #ff3333;
+      --red-glow: rgba(255, 51, 51, 0.3);
+      --blue: #4488ff;
+      --blue-neg: #2244aa;
+      --dim: #555;
+      --text: #bbb;
+      --text-bright: #ddd;
+      --grid-line: rgba(255, 176, 0, 0.07);
+      --section-pad: clamp(2rem, 5vw, 4rem);
+    }
+
+    html {
+      scroll-snap-type: y proximity;
+      scroll-behavior: smooth;
+      scrollbar-width: thin;
+      scrollbar-color: var(--amber-dim) var(--bg);
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Courier New', Courier, monospace;
+      font-size: 15px;
+      line-height: 1.6;
+      overflow-x: hidden;
+      animation: flicker 0.1s infinite;
+    }
+
+    /* ═══════════════════════════════════════════════
+       CRT EFFECTS
+       ═══════════════════════════════════════════════ */
+
+    /* Scanline overlay */
+    .scanline-overlay {
+      position: fixed;
+      top: 0; left: 0;
+      width: 100%; height: 100%;
+      background: repeating-linear-gradient(
+        0deg,
+        rgba(0, 0, 0, 0.04) 0px,
+        rgba(0, 0, 0, 0.04) 1px,
+        transparent 1px,
+        transparent 3px
+      );
+      pointer-events: none;
+      z-index: 9999;
+    }
+
+    /* CRT vignette */
+    body::after {
+      content: '';
+      position: fixed;
+      top: 0; left: 0;
+      width: 100%; height: 100%;
+      background: radial-gradient(
+        ellipse at center,
+        transparent 50%,
+        rgba(0, 0, 0, 0.5) 85%,
+        rgba(0, 0, 0, 0.8) 100%
+      );
+      pointer-events: none;
+      z-index: 9998;
+    }
+
+    /* Subtle flicker */
+    @keyframes flicker {
+      0%   { opacity: 1; }
+      25%  { opacity: 0.993; }
+      50%  { opacity: 0.997; }
+      75%  { opacity: 0.99; }
+      100% { opacity: 1; }
+    }
+
+    /* ═══════════════════════════════════════════════
+       GLOW UTILITIES
+       ═══════════════════════════════════════════════ */
+    .glow-amber {
+      color: var(--amber);
+      text-shadow: 0 0 8px var(--amber), 0 0 20px var(--amber-glow);
+    }
+    .glow-green {
+      color: var(--green);
+      text-shadow: 0 0 8px var(--green), 0 0 20px var(--green-glow);
+    }
+    .glow-red {
+      color: var(--red);
+      text-shadow: 0 0 8px var(--red), 0 0 20px var(--red-glow);
+    }
+
+    /* ═══════════════════════════════════════════════
+       SECTIONS
+       ═══════════════════════════════════════════════ */
+    .section {
+      min-height: 100vh;
+      scroll-snap-align: start;
+      padding: var(--section-pad);
+      position: relative;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .section-title {
+      font-size: clamp(1.2rem, 3vw, 1.6rem);
+      letter-spacing: 0.3em;
+      text-transform: uppercase;
+      margin-bottom: 2rem;
+      text-align: center;
+    }
+
+    .section-subtitle {
+      color: var(--dim);
+      font-size: 0.85rem;
+      text-align: center;
+      margin-top: -1.5rem;
+      margin-bottom: 2rem;
+      letter-spacing: 0.1em;
+    }
+
+    /* Oscilloscope grid background */
+    .osc-grid {
+      background-image:
+        linear-gradient(var(--grid-line) 1px, transparent 1px),
+        linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
+      background-size: 40px 40px;
+    }
+
+    /* ═══════════════════════════════════════════════
+       NAV DOTS
+       ═══════════════════════════════════════════════ */
+    .nav-dots {
+      position: fixed;
+      right: 1.2rem;
+      top: 50%;
+      transform: translateY(-50%);
+      z-index: 1000;
+      display: flex;
+      flex-direction: column;
+      gap: 0.8rem;
+    }
+
+    .nav-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      border: 1px solid var(--amber-dim);
+      background: transparent;
+      cursor: pointer;
+      transition: all 0.3s ease;
+      padding: 0;
+      position: relative;
+    }
+
+    .nav-dot:hover {
+      border-color: var(--amber);
+      box-shadow: 0 0 6px var(--amber-glow);
+    }
+
+    .nav-dot.active {
+      background: var(--amber);
+      border-color: var(--amber);
+      box-shadow: 0 0 10px var(--amber), 0 0 20px var(--amber-glow);
+    }
+
+    .nav-dot .nav-label {
+      position: absolute;
+      right: 20px;
+      top: 50%;
+      transform: translateY(-50%);
+      white-space: nowrap;
+      font-size: 0.65rem;
+      color: var(--amber);
+      letter-spacing: 0.15em;
+      text-transform: uppercase;
+      opacity: 0;
+      transition: opacity 0.3s;
+      pointer-events: none;
+    }
+
+    .nav-dot:hover .nav-label { opacity: 1; }
+
+    /* ═══════════════════════════════════════════════
+       SECTION 0: HERO
+       ═══════════════════════════════════════════════ */
+    .hero-section {
+      justify-content: center;
+      align-items: center;
+      text-align: center;
+    }
+
+    .hero-title {
+      font-size: clamp(2.5rem, 8vw, 5rem);
+      letter-spacing: 0.4em;
+      text-transform: uppercase;
+      margin-bottom: 1.5rem;
+      min-height: 1.2em;
+    }
+
+    .cursor-blink {
+      display: inline-block;
+      animation: blink 0.8s step-end infinite;
+    }
+
+    @keyframes blink {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0; }
+    }
+
+    .hero-subtitle {
+      color: var(--dim);
+      font-size: clamp(0.8rem, 2vw, 1rem);
+      letter-spacing: 0.2em;
+      opacity: 0;
+      transition: opacity 1.5s ease 0.5s;
+    }
+
+    .hero-subtitle.visible { opacity: 1; }
+
+    .scroll-indicator {
+      position: absolute;
+      bottom: 3rem;
+      left: 50%;
+      transform: translateX(-50%);
+      animation: bounce 2s ease-in-out infinite;
+      color: var(--amber-dim);
+      font-size: 0.7rem;
+      letter-spacing: 0.2em;
+      opacity: 0;
+      transition: opacity 1s ease 2s;
+    }
+
+    .scroll-indicator.visible { opacity: 0.6; }
+
+    @keyframes bounce {
+      0%, 100% { transform: translateX(-50%) translateY(0); }
+      50% { transform: translateX(-50%) translateY(8px); }
+    }
+
+    /* ═══════════════════════════════════════════════
+       SECTION 1: TIMELINE
+       ═══════════════════════════════════════════════ */
+    .timeline {
+      max-width: 800px;
+      margin: 0 auto;
+      position: relative;
+      padding-left: 2rem;
+    }
+
+    .timeline::before {
+      content: '';
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background: linear-gradient(
+        to bottom,
+        transparent,
+        var(--amber-dim) 10%,
+        var(--amber-dim) 90%,
+        transparent
+      );
+    }
+
+    .timeline-card {
+      position: relative;
+      margin-bottom: 2.5rem;
+      padding: 1.5rem;
+      border: 1px solid rgba(255, 176, 0, 0.15);
+      background: var(--bg-card);
+      opacity: 0;
+      transform: translateX(20px);
+      transition: all 0.6s ease;
+    }
+
+    .timeline-card.visible {
+      opacity: 1;
+      transform: translateX(0);
+    }
+
+    .timeline-card::before {
+      content: '';
+      position: absolute;
+      left: -2.35rem;
+      top: 1.5rem;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--amber);
+      box-shadow: 0 0 8px var(--amber), 0 0 16px var(--amber-glow);
+    }
+
+    .timeline-year {
+      font-size: 1.4rem;
+      font-weight: bold;
+      margin-bottom: 0.5rem;
+    }
+
+    .timeline-heading {
+      color: var(--text-bright);
+      font-size: 1rem;
+      margin-bottom: 0.5rem;
+    }
+
+    .timeline-text {
+      color: var(--dim);
+      font-size: 0.85rem;
+      line-height: 1.7;
+    }
+
+    .quote {
+      border-left: 2px solid var(--amber-dim);
+      padding-left: 1rem;
+      margin: 1rem 0;
+      font-style: italic;
+      color: var(--text);
+    }
+
+    .quote-source {
+      display: block;
+      color: var(--dim);
+      font-style: normal;
+      font-size: 0.75rem;
+      margin-top: 0.5rem;
+    }
+
+    /* ═══════════════════════════════════════════════
+       SECTION 2: GRID DEMO
+       ═══════════════════════════════════════════════ */
+    .grid-demo-container {
+      display: flex;
+      gap: 2rem;
+      justify-content: center;
+      align-items: flex-start;
+      flex-wrap: wrap;
+      flex: 1;
+    }
+
+    .grid-panel {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 1rem;
+    }
+
+    .panel-title {
+      font-size: 0.8rem;
+      letter-spacing: 0.2em;
+      color: var(--amber);
+      text-shadow: 0 0 6px var(--amber-glow);
+    }
+
+    .pixel-grid {
+      display: grid;
+      grid-template-columns: repeat(20, 1fr);
+      gap: 1px;
+      width: min(380px, 42vw);
+      aspect-ratio: 1;
+      background: rgba(255, 176, 0, 0.03);
+      border: 1px solid rgba(255, 176, 0, 0.15);
+      padding: 2px;
+    }
+
+    .pixel-cell {
+      background: rgba(255, 176, 0, 0.02);
+      border: 1px solid rgba(255, 176, 0, 0.06);
+      cursor: crosshair;
+      transition: background 0.1s;
+      aspect-ratio: 1;
+    }
+
+    .pixel-cell.active {
+      background: var(--amber);
+      box-shadow: 0 0 4px var(--amber-glow);
+      border-color: var(--amber);
+    }
+
+    .weight-cell {
+      border: 1px solid rgba(255, 176, 0, 0.04);
+      transition: background 0.3s;
+      aspect-ratio: 1;
+    }
+
+    .grid-controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      justify-content: center;
+      max-width: 400px;
+    }
+
+    .grid-stats {
+      font-size: 0.75rem;
+      color: var(--dim);
+      text-align: center;
+      min-height: 3rem;
+    }
+
+    .grid-stats .stat-value {
+      color: var(--amber);
+    }
+
+    .preset-row {
+      display: flex;
+      gap: 0.5rem;
+      justify-content: center;
+      flex-wrap: wrap;
+      margin-bottom: 0.5rem;
+      width: 100%;
+    }
+
+    .slider-row {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      font-size: 0.75rem;
+      color: var(--dim);
+      width: 100%;
+      justify-content: center;
+    }
+
+    .slider-row input[type="range"] {
+      width: 100px;
+      accent-color: var(--amber);
+    }
+
+    .slider-value {
+      color: var(--amber);
+      min-width: 3em;
+    }
+
+    /* ═══════════════════════════════════════════════
+       SECTION 3: 2D BOUNDARY DEMO
+       ═══════════════════════════════════════════════ */
+    .boundary-demo-container {
+      display: flex;
+      gap: 2rem;
+      justify-content: center;
+      align-items: flex-start;
+      flex-wrap: wrap;
+      flex: 1;
+    }
+
+    .boundary-canvas-wrap {
+      position: relative;
+      border: 1px solid rgba(255, 176, 0, 0.2);
+      box-shadow: 0 0 20px rgba(255, 176, 0, 0.05);
+    }
+
+    #boundaryCanvas {
+      display: block;
+      cursor: crosshair;
+    }
+
+    .boundary-sidebar {
+      display: flex;
+      flex-direction: column;
+      gap: 1rem;
+      min-width: 220px;
+    }
+
+    .equation-display {
+      font-size: 0.85rem;
+      padding: 0.8rem;
+      border: 1px solid rgba(255, 176, 0, 0.15);
+      background: var(--bg-card);
+      text-align: center;
+      letter-spacing: 0.05em;
+    }
+
+    .eq-text {
+      color: var(--amber);
+      text-shadow: 0 0 8px var(--amber), 0 0 20px var(--amber-glow);
+    }
+
+    .boundary-stats {
+      font-size: 0.8rem;
+      color: var(--dim);
+      padding: 0.8rem;
+      border: 1px solid rgba(255, 176, 0, 0.1);
+      background: var(--bg-card);
+    }
+
+    .boundary-stats div { margin-bottom: 0.3rem; }
+
+    .boundary-presets,
+    .boundary-controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.4rem;
+    }
+
+    .xor-warning {
+      display: none;
+      padding: 0.8rem;
+      border: 1px solid var(--red);
+      background: rgba(255, 51, 51, 0.05);
+      font-size: 0.8rem;
+      color: var(--red);
+      text-align: center;
+    }
+
+    .xor-warning.visible { display: block; }
+
+    /* ═══════════════════════════════════════════════
+       SECTION 4: XOR LIMITATION
+       ═══════════════════════════════════════════════ */
+    .xor-content {
+      max-width: 800px;
+      margin: 0 auto;
+      flex: 1;
+    }
+
+    .xor-narrative {
+      margin-bottom: 2rem;
+      line-height: 1.8;
+    }
+
+    .xor-narrative p {
+      margin-bottom: 1rem;
+    }
+
+    .xor-demo-container {
+      display: flex;
+      gap: 2rem;
+      justify-content: center;
+      align-items: flex-start;
+      flex-wrap: wrap;
+      margin: 2rem 0;
+    }
+
+    .xor-mini-demo {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0.8rem;
+    }
+
+    .xor-mini-label {
+      font-size: 0.8rem;
+      letter-spacing: 0.15em;
+      color: var(--amber);
+    }
+
+    #xorCanvas {
+      border: 1px solid rgba(255, 176, 0, 0.2);
+      cursor: grab;
+    }
+
+    #xorCanvas:active { cursor: grabbing; }
+
+    .xor-counter {
+      font-size: 0.85rem;
+      color: var(--dim);
+    }
+
+    .xor-counter .count {
+      color: var(--red);
+      font-size: 1.2rem;
+      text-shadow: 0 0 8px var(--red-glow);
+    }
+
+    .solution-diagram {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0.8rem;
+    }
+
+    .solution-label {
+      font-size: 0.8rem;
+      letter-spacing: 0.15em;
+      color: var(--green);
+    }
+
+    #solutionCanvas {
+      border: 1px solid rgba(0, 255, 65, 0.2);
+    }
+
+    .closing-text {
+      margin-top: 2rem;
+      text-align: center;
+      color: var(--dim);
+      font-size: 0.85rem;
+      line-height: 1.8;
+    }
+
+    .closing-text .highlight {
+      color: var(--green);
+      text-shadow: 0 0 6px var(--green-glow);
+    }
+
+    /* ═══════════════════════════════════════════════
+       BUTTONS
+       ═══════════════════════════════════════════════ */
+    .btn {
+      font-family: 'Courier New', monospace;
+      font-size: 0.7rem;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      padding: 0.4rem 0.8rem;
+      border: 1px solid var(--amber-dim);
+      background: transparent;
+      color: var(--amber);
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+
+    .btn:hover {
+      background: rgba(255, 176, 0, 0.1);
+      border-color: var(--amber);
+      box-shadow: 0 0 8px var(--amber-glow);
+    }
+
+    .btn:active {
+      background: rgba(255, 176, 0, 0.2);
+    }
+
+    .btn.active {
+      background: rgba(255, 176, 0, 0.15);
+      border-color: var(--amber);
+      box-shadow: 0 0 10px var(--amber-glow);
+    }
+
+    .btn-green {
+      border-color: var(--green-dim);
+      color: var(--green);
+    }
+
+    .btn-green:hover {
+      background: rgba(0, 255, 65, 0.1);
+      border-color: var(--green);
+      box-shadow: 0 0 8px var(--green-glow);
+    }
+
+    .btn-green.active {
+      background: rgba(0, 255, 65, 0.15);
+      border-color: var(--green);
+      box-shadow: 0 0 10px var(--green-glow);
+    }
+
+    .btn-red {
+      border-color: rgba(255, 51, 51, 0.5);
+      color: var(--red);
+    }
+
+    .btn-red:hover {
+      background: rgba(255, 51, 51, 0.1);
+      border-color: var(--red);
+      box-shadow: 0 0 8px var(--red-glow);
+    }
+
+    .btn:disabled {
+      opacity: 0.3;
+      cursor: not-allowed;
+    }
+
+    /* ═══════════════════════════════════════════════
+       RESPONSIVE
+       ═══════════════════════════════════════════════ */
+    @media (max-width: 768px) {
+      .nav-dots { right: 0.5rem; }
+      .nav-dot { width: 8px; height: 8px; }
+      .nav-dot .nav-label { display: none; }
+
+      .pixel-grid {
+        width: min(300px, 85vw);
+      }
+
+      .grid-demo-container,
+      .boundary-demo-container,
+      .xor-demo-container {
+        flex-direction: column;
+        align-items: center;
+      }
+
+      .boundary-sidebar { min-width: unset; width: 100%; max-width: 400px; }
+
+      .timeline { padding-left: 1.5rem; }
+      .timeline-card::before { left: -1.85rem; }
+    }
+  </style>
+</head>
+<body>
+  <div class="scanline-overlay"></div>
+
+  <!-- NAV DOTS -->
+  <nav class="nav-dots" id="navDots">
+    <button class="nav-dot active" data-section="0"><span class="nav-label">HOME</span></button>
+    <button class="nav-dot" data-section="1"><span class="nav-label">HISTORY</span></button>
+    <button class="nav-dot" data-section="2"><span class="nav-label">MARK I</span></button>
+    <button class="nav-dot" data-section="3"><span class="nav-label">BOUNDARY</span></button>
+    <button class="nav-dot" data-section="4"><span class="nav-label">XOR</span></button>
+  </nav>
+
+  <!-- ═══════════════════════════════════════════
+       SECTION 0: HERO
+       ═══════════════════════════════════════════ -->
+  <section id="section-0" class="section hero-section osc-grid">
+    <h1 id="heroTitle" class="hero-title glow-amber"></h1>
+    <p id="heroSubtitle" class="hero-subtitle">
+      A machine that learns &mdash; Cornell Aeronautical Laboratory, 1957
+    </p>
+    <div id="scrollIndicator" class="scroll-indicator">
+      &#9660; SCROLL TO BEGIN &#9660;
+    </div>
+  </section>
+
+  <!-- ═══════════════════════════════════════════
+       SECTION 1: HISTORICAL TIMELINE
+       ═══════════════════════════════════════════ -->
+  <section id="section-1" class="section osc-grid">
+    <h2 class="section-title glow-amber">HISTORICAL TIMELINE</h2>
+    <p class="section-subtitle">The birth, triumph, and winter of the first learning machine</p>
+
+    <div class="timeline">
+      <div class="timeline-card">
+        <div class="timeline-year glow-amber">1943</div>
+        <div class="timeline-heading">McCulloch &amp; Pitts: The Logical Neuron</div>
+        <div class="timeline-text">
+          Warren McCulloch and Walter Pitts publish "A Logical Calculus of Ideas Immanent in Nervous Activity,"
+          proving that networks of simple binary neurons can compute any logical function. Their model neuron
+          fires (outputs 1) when its weighted inputs exceed a threshold &mdash; the mathematical seed from which
+          all neural networks will grow.
+        </div>
+      </div>
+
+      <div class="timeline-card">
+        <div class="timeline-year glow-amber">1957</div>
+        <div class="timeline-heading">Rosenblatt: The Perceptron Is Born</div>
+        <div class="timeline-text">
+          Frank Rosenblatt, a psychologist at the Cornell Aeronautical Laboratory, publishes the perceptron
+          algorithm. Unlike McCulloch-Pitts neurons, the perceptron can <em>learn</em> its own weights from
+          examples. Rosenblatt proves mathematically that if a linear separation exists, the algorithm will
+          converge to find it &mdash; the Perceptron Convergence Theorem.
+        </div>
+      </div>
+
+      <div class="timeline-card">
+        <div class="timeline-year glow-amber">1958</div>
+        <div class="timeline-heading">The Navy Demonstration</div>
+        <div class="timeline-text">
+          The U.S. Navy unveils the Mark I Perceptron hardware at a press conference. The machine, built
+          with 400 photocells wired randomly to the neurons, learns to distinguish simple shapes after
+          50 training trials. The media is electrified.
+          <div class="quote">
+            "The Navy revealed the embryo of an electronic computer today that it expects will be able to
+            walk, talk, see, write, reproduce itself and be conscious of its existence."
+            <span class="quote-source">&mdash; The New York Times, July 8, 1958</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="timeline-card">
+        <div class="timeline-year glow-amber">1960</div>
+        <div class="timeline-heading">The Mark I Hardware</div>
+        <div class="timeline-text">
+          The Mark I Perceptron machine is a room-sized apparatus: a 20&times;20 grid of cadmium sulfide
+          photocells as input, 512 association units with randomly wired connections, and 8 output neurons
+          with weights implemented as motor-driven potentiometers. Each potentiometer physically rotates to
+          store a learned weight &mdash; machine learning before digital memory.
+        </div>
+      </div>
+
+      <div class="timeline-card">
+        <div class="timeline-year glow-red">1969</div>
+        <div class="timeline-heading">Minsky &amp; Papert: The Limitations</div>
+        <div class="timeline-text">
+          Marvin Minsky and Seymour Papert publish <em>Perceptrons</em>, a rigorous mathematical analysis
+          proving that single-layer perceptrons cannot solve problems like XOR &mdash; any function that is
+          not linearly separable. The book triggers the first "AI winter," as funding and interest in neural
+          networks collapse for over a decade.
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════════════════════════════════════════
+       SECTION 2: MARK I GRID DEMO
+       ═══════════════════════════════════════════ -->
+  <section id="section-2" class="section">
+    <h2 class="section-title glow-amber">MARK I PHOTOCELL ARRAY</h2>
+    <p class="section-subtitle">Draw patterns on the 20&times;20 grid, then train the perceptron to classify them</p>
+
+    <div class="grid-demo-container">
+      <div class="grid-panel">
+        <div class="panel-title">PHOTOCELL INPUT</div>
+        <div id="photocellGrid" class="pixel-grid"></div>
+        <div class="grid-controls">
+          <div class="preset-row">
+            <button class="btn" id="gridPresetHV">PRESET: H vs V</button>
+            <button class="btn" id="gridPresetTL">PRESET: T vs L</button>
+          </div>
+          <button class="btn" id="gridAddA">+ CLASS A</button>
+          <button class="btn btn-green" id="gridAddB">+ CLASS B</button>
+          <button class="btn" id="gridTrain">TRAIN</button>
+          <button class="btn" id="gridStep">STEP</button>
+          <button class="btn" id="gridPredict">PREDICT</button>
+          <button class="btn btn-red" id="gridReset">RESET</button>
+          <div class="slider-row">
+            <span>LR:</span>
+            <input type="range" id="gridLR" min="0.01" max="1" step="0.01" value="0.1">
+            <span class="slider-value" id="gridLRVal">0.10</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-panel">
+        <div class="panel-title">WEIGHT HEATMAP</div>
+        <div id="weightGrid" class="pixel-grid"></div>
+        <div class="grid-stats">
+          <div>SAMPLES: <span class="stat-value" id="gridSamples">A: 0 / B: 0</span></div>
+          <div>EPOCH: <span class="stat-value" id="gridEpoch">0</span></div>
+          <div>ERROR: <span class="stat-value" id="gridError">&mdash;</span></div>
+          <div>PREDICTION: <span class="stat-value" id="gridPrediction">&mdash;</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════════════════════════════════════════
+       SECTION 3: 2D DECISION BOUNDARY
+       ═══════════════════════════════════════════ -->
+  <section id="section-3" class="section">
+    <h2 class="section-title glow-amber">DECISION BOUNDARY</h2>
+    <p class="section-subtitle">Watch the perceptron find (or fail to find) a line that separates two classes</p>
+
+    <div class="boundary-demo-container">
+      <div class="boundary-canvas-wrap">
+        <canvas id="boundaryCanvas" width="400" height="400"></canvas>
+      </div>
+
+      <div class="boundary-sidebar">
+        <div class="equation-display">
+          <span class="eq-text" id="eqText">w&#8321;x&#8321; + w&#8322;x&#8322; + b = 0</span>
+        </div>
+
+        <div class="boundary-presets">
+          <button class="btn active" id="presetAND">AND</button>
+          <button class="btn" id="presetOR">OR</button>
+          <button class="btn" id="presetXOR">XOR</button>
+          <button class="btn" id="presetCustom">CUSTOM</button>
+        </div>
+
+        <div class="boundary-controls">
+          <button class="btn" id="bdTrain">TRAIN</button>
+          <button class="btn" id="bdStep">STEP</button>
+          <button class="btn btn-red" id="bdReset">RESET</button>
+        </div>
+
+        <div class="slider-row">
+          <span>SPEED:</span>
+          <input type="range" id="bdSpeed" min="1" max="20" value="5">
+          <span class="slider-value" id="bdSpeedVal">5</span>
+        </div>
+        <div class="slider-row">
+          <span>LR:</span>
+          <input type="range" id="bdLR" min="0.01" max="1" step="0.01" value="0.1">
+          <span class="slider-value" id="bdLRVal">0.10</span>
+        </div>
+
+        <div class="boundary-stats">
+          <div>EPOCH: <span class="stat-value" id="bdEpoch">0</span></div>
+          <div>ERROR: <span class="stat-value" id="bdError">&mdash;</span></div>
+        </div>
+
+        <div class="xor-warning" id="xorWarning">
+          &#9888; LINEAR SEPARATION IMPOSSIBLE &mdash;
+          XOR requires a non-linear boundary.
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════════════════════════════════════════
+       SECTION 4: THE XOR LIMITATION
+       ═══════════════════════════════════════════ -->
+  <section id="section-4" class="section osc-grid">
+    <h2 class="section-title glow-amber">THE XOR LIMITATION</h2>
+    <p class="section-subtitle">Why a single perceptron can never solve this problem</p>
+
+    <div class="xor-content">
+      <div class="xor-narrative">
+        <p>
+          The exclusive-or (XOR) function outputs 1 when its inputs differ: (0,1)&rarr;1 and (1,0)&rarr;1,
+          but outputs 0 when they agree: (0,0)&rarr;0 and (1,1)&rarr;0. Plot these four points and try to
+          draw a single straight line that separates the 1s from the 0s. You can't.
+        </p>
+        <p>
+          In 1969, Marvin Minsky and Seymour Papert published a book-length proof of this limitation.
+          A single perceptron computes <span class="glow-amber">w&#8321;x&#8321; + w&#8322;x&#8322; + b</span>,
+          which defines a line (or hyperplane) in input space. Points on one side are classified as 1, points
+          on the other as 0. For XOR, no such line exists &mdash; the classes are interleaved.
+        </p>
+        <p>
+          Try it yourself: drag the line below to any position. At least one point will always be misclassified.
+        </p>
+      </div>
+
+      <div class="xor-demo-container">
+        <div class="xor-mini-demo">
+          <div class="xor-mini-label">DRAG THE LINE</div>
+          <canvas id="xorCanvas" width="280" height="280"></canvas>
+          <div class="xor-counter">
+            MISCLASSIFIED: <span class="count" id="xorMiscount">1</span> / 4
+          </div>
+        </div>
+
+        <div class="solution-diagram">
+          <div class="solution-label">THE 2-LAYER SOLUTION</div>
+          <canvas id="solutionCanvas" width="280" height="280"></canvas>
+          <div style="font-size: 0.75rem; color: var(--dim); text-align: center; max-width: 260px;">
+            Two lines create three regions. A second layer combines them to solve XOR.
+          </div>
+        </div>
+      </div>
+
+      <div class="closing-text">
+        <p>
+          The perceptron's limitation is real &mdash; but it is not the end of the story.
+        </p>
+        <p>
+          In 1986, Rumelhart, Hinton, and Williams showed that <span class="highlight">backpropagation</span>
+          could train multi-layer networks, learning the non-linear boundaries that a single perceptron cannot.
+          The same idea that Rosenblatt dreamed of &mdash; machines that learn from examples &mdash; would
+          eventually power the deep learning revolution.
+        </p>
+        <p style="margin-top: 1.5rem;">
+          <span class="glow-green">Every neural network alive today carries the perceptron's DNA.</span>
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═══════════════════════════════════════════
+       JAVASCRIPT
+       ═══════════════════════════════════════════ -->
+  <script>
+    /* ═══════════════════════════════════════════
+       PERCEPTRON CLASS
+       ═══════════════════════════════════════════ */
+    class Perceptron {
+      constructor(inputSize, learningRate = 0.1) {
+        this.inputSize = inputSize;
+        this.learningRate = learningRate;
+        this.weights = new Array(inputSize);
+        this.bias = 0;
+        this.reset();
+      }
+
+      predict(inputs) {
+        let sum = this.bias;
+        for (let i = 0; i < this.inputSize; i++) {
+          sum += this.weights[i] * inputs[i];
+        }
+        return sum >= 0 ? 1 : 0;
+      }
+
+      train(inputs, target) {
+        const output = this.predict(inputs);
+        const error = target - output;
+        if (error !== 0) {
+          for (let i = 0; i < this.inputSize; i++) {
+            this.weights[i] += this.learningRate * error * inputs[i];
+          }
+          this.bias += this.learningRate * error;
+        }
+        return error;
+      }
+
+      trainEpoch(dataset) {
+        const shuffled = [...dataset].sort(() => Math.random() - 0.5);
+        let totalError = 0;
+        for (const sample of shuffled) {
+          totalError += Math.abs(this.train(sample.inputs, sample.target));
+        }
+        return totalError;
+      }
+
+      reset() {
+        for (let i = 0; i < this.inputSize; i++) {
+          this.weights[i] = Math.random() * 0.4 - 0.2;
+        }
+        this.bias = Math.random() * 0.4 - 0.2;
+      }
+    }
+
+    /* ═══════════════════════════════════════════
+       UTILITIES
+       ═══════════════════════════════════════════ */
+    const $ = (sel) => document.querySelector(sel);
+    const $$ = (sel) => document.querySelectorAll(sel);
+    const delay = (ms) => new Promise(r => setTimeout(r, ms));
+
+    function setupHiDPICanvas(canvas, w, h) {
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = w * dpr;
+      canvas.height = h * dpr;
+      canvas.style.width = w + 'px';
+      canvas.style.height = h + 'px';
+      const ctx = canvas.getContext('2d');
+      ctx.scale(dpr, dpr);
+      return ctx;
+    }
+
+    function drawOscGrid(ctx, w, h, color) {
+      color = color || 'rgba(255,176,0,0.08)';
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 0.5;
+      const step = 40;
+      for (let x = 0; x <= w; x += step) {
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
+      }
+      for (let y = 0; y <= h; y += step) {
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+      }
+    }
+
+    /* ═══════════════════════════════════════════
+       SCROLL MANAGER
+       ═══════════════════════════════════════════ */
+    class ScrollManager {
+      constructor() {
+        this.sections = $$('.section');
+        this.dots = $$('.nav-dot');
+        this.currentSection = 0;
+        this.init();
+      }
+
+      init() {
+        const observer = new IntersectionObserver((entries) => {
+          entries.forEach(entry => {
+            if (entry.isIntersecting && entry.intersectionRatio > 0.3) {
+              const idx = Array.from(this.sections).indexOf(entry.target);
+              if (idx >= 0) this.setActive(idx);
+            }
+          });
+        }, { threshold: [0.3, 0.6] });
+
+        this.sections.forEach(s => observer.observe(s));
+
+        this.dots.forEach(dot => {
+          dot.addEventListener('click', () => {
+            const idx = parseInt(dot.dataset.section);
+            this.sections[idx].scrollIntoView({ behavior: 'smooth' });
+          });
+        });
+      }
+
+      setActive(idx) {
+        this.currentSection = idx;
+        this.dots.forEach((d, i) => d.classList.toggle('active', i === idx));
+      }
+    }
+
+    /* ═══════════════════════════════════════════
+       TIMELINE OBSERVER
+       ═══════════════════════════════════════════ */
+    function initTimeline() {
+      const cards = $$('.timeline-card');
+      const observer = new IntersectionObserver((entries) => {
+        entries.forEach(entry => {
+          if (entry.isIntersecting) {
+            entry.target.classList.add('visible');
+          }
+        });
+      }, { threshold: 0.15 });
+      cards.forEach(c => observer.observe(c));
+    }
+
+    /* ═══════════════════════════════════════════
+       HERO TYPEWRITER
+       ═══════════════════════════════════════════ */
+    async function initHero() {
+      const title = $('#heroTitle');
+      const text = 'THE PERCEPTRON';
+      title.textContent = '';
+      const cursor = document.createElement('span');
+      cursor.className = 'cursor-blink glow-amber';
+      cursor.textContent = '\u2588';
+      title.appendChild(cursor);
+
+      await delay(500);
+
+      for (let i = 0; i < text.length; i++) {
+        title.insertBefore(document.createTextNode(text[i]), cursor);
+        await delay(80 + Math.random() * 60);
+      }
+
+      $('#heroSubtitle').classList.add('visible');
+      $('#scrollIndicator').classList.add('visible');
+    }
+
+    /* ═══════════════════════════════════════════
+       GRID CELL GENERATION
+       ═══════════════════════════════════════════ */
+    function initGridCells() {
+      const photocellGrid = $('#photocellGrid');
+      const weightGrid = $('#weightGrid');
+
+      for (let i = 0; i < 400; i++) {
+        const cell = document.createElement('div');
+        cell.className = 'pixel-cell';
+        cell.dataset.idx = i;
+        photocellGrid.appendChild(cell);
+
+        const wCell = document.createElement('div');
+        wCell.className = 'weight-cell';
+        wCell.dataset.idx = i;
+        weightGrid.appendChild(wCell);
+      }
+    }
+
+    /* ═══════════════════════════════════════════
+       GRID DEMO CONTROLLER
+       ═══════════════════════════════════════════ */
+    class GridDemoController {
+      constructor() {
+        this.grid = new Array(400).fill(0);
+        this.perceptron = new Perceptron(400, 0.1);
+        this.samplesA = [];
+        this.samplesB = [];
+        this.epoch = 0;
+        this.training = false;
+        this.painting = false;
+        this.erasing = false;
+        this.init();
+      }
+
+      init() {
+        const gridEl = $('#photocellGrid');
+
+        gridEl.addEventListener('mousedown', (e) => this.startPaint(e));
+        gridEl.addEventListener('touchstart', (e) => { e.preventDefault(); this.startPaint(e); }, { passive: false });
+        document.addEventListener('mousemove', (e) => this.paint(e));
+        document.addEventListener('touchmove', (e) => this.paint(e), { passive: false });
+        document.addEventListener('mouseup', () => this.painting = false);
+        document.addEventListener('touchend', () => this.painting = false);
+
+        $('#gridAddA').addEventListener('click', () => this.addSample(0));
+        $('#gridAddB').addEventListener('click', () => this.addSample(1));
+        $('#gridTrain').addEventListener('click', () => this.toggleTraining());
+        $('#gridStep').addEventListener('click', () => this.step());
+        $('#gridPredict').addEventListener('click', () => this.predict());
+        $('#gridReset').addEventListener('click', () => this.reset());
+        $('#gridPresetHV').addEventListener('click', () => this.loadPreset('hv'));
+        $('#gridPresetTL').addEventListener('click', () => this.loadPreset('tl'));
+
+        $('#gridLR').addEventListener('input', (e) => {
+          this.perceptron.learningRate = parseFloat(e.target.value);
+          $('#gridLRVal').textContent = parseFloat(e.target.value).toFixed(2);
+        });
+      }
+
+      startPaint(e) {
+        this.painting = true;
+        const cell = this.getCellFromEvent(e);
+        if (cell !== null) {
+          this.erasing = this.grid[cell] === 1;
+          this.toggleCell(cell);
+        }
+      }
+
+      paint(e) {
+        if (!this.painting) return;
+        const cell = this.getCellFromEvent(e);
+        if (cell !== null) this.toggleCell(cell);
+      }
+
+      getCellFromEvent(e) {
+        let x, y;
+        if (e.touches) {
+          x = e.touches[0].clientX;
+          y = e.touches[0].clientY;
+        } else {
+          x = e.clientX;
+          y = e.clientY;
+        }
+        const el = document.elementFromPoint(x, y);
+        if (el && el.classList.contains('pixel-cell')) {
+          return parseInt(el.dataset.idx);
+        }
+        return null;
+      }
+
+      toggleCell(idx) {
+        if (this.erasing) {
+          this.grid[idx] = 0;
+        } else {
+          this.grid[idx] = 1;
+        }
+        this.renderGrid();
+      }
+
+      renderGrid() {
+        const cells = $('#photocellGrid').children;
+        for (let i = 0; i < 400; i++) {
+          cells[i].classList.toggle('active', this.grid[i] === 1);
+        }
+      }
+
+      renderWeights() {
+        const cells = $('#weightGrid').children;
+        const w = this.perceptron.weights;
+        let maxAbs = 0;
+        for (let i = 0; i < 400; i++) {
+          if (Math.abs(w[i]) > maxAbs) maxAbs = Math.abs(w[i]);
+        }
+        if (maxAbs === 0) maxAbs = 1;
+
+        for (let i = 0; i < 400; i++) {
+          const norm = w[i] / maxAbs;
+          if (norm > 0) {
+            cells[i].style.background = 'rgba(255, 176, 0, ' + (norm * 0.8) + ')';
+          } else {
+            cells[i].style.background = 'rgba(68, 136, 255, ' + (-norm * 0.8) + ')';
+          }
+        }
+      }
+
+      clearGrid() {
+        this.grid.fill(0);
+        this.renderGrid();
+      }
+
+      addSample(target) {
+        const sample = { inputs: [...this.grid], target: target };
+        if (target === 0) {
+          this.samplesA.push(sample);
+        } else {
+          this.samplesB.push(sample);
+        }
+        this.clearGrid();
+        this.updateStats();
+      }
+
+      getDataset() {
+        return [...this.samplesA, ...this.samplesB];
+      }
+
+      async toggleTraining() {
+        if (this.training) {
+          this.training = false;
+          $('#gridTrain').textContent = 'TRAIN';
+          return;
+        }
+        const dataset = this.getDataset();
+        if (dataset.length === 0) return;
+
+        this.training = true;
+        $('#gridTrain').textContent = 'STOP';
+
+        while (this.training) {
+          const error = this.perceptron.trainEpoch(dataset);
+          this.epoch++;
+          this.renderWeights();
+          this.updateStats(error);
+          if (error === 0) {
+            this.training = false;
+            $('#gridTrain').textContent = 'TRAIN';
+            break;
+          }
+          await delay(50);
+        }
+        $('#gridTrain').textContent = 'TRAIN';
+      }
+
+      step() {
+        const dataset = this.getDataset();
+        if (dataset.length === 0) return;
+        const error = this.perceptron.trainEpoch(dataset);
+        this.epoch++;
+        this.renderWeights();
+        this.updateStats(error);
+      }
+
+      predict() {
+        const output = this.perceptron.predict(this.grid);
+        const el = $('#gridPrediction');
+        el.textContent = output === 0 ? 'CLASS A' : 'CLASS B';
+        el.style.color = output === 0 ? 'var(--amber)' : 'var(--green)';
+      }
+
+      reset() {
+        this.training = false;
+        this.samplesA = [];
+        this.samplesB = [];
+        this.epoch = 0;
+        this.perceptron.reset();
+        this.clearGrid();
+        this.renderWeights();
+        this.updateStats();
+        $('#gridTrain').textContent = 'TRAIN';
+        $('#gridPrediction').textContent = '\u2014';
+        $('#gridPrediction').style.color = '';
+      }
+
+      updateStats(error) {
+        $('#gridSamples').textContent = 'A: ' + this.samplesA.length + ' / B: ' + this.samplesB.length;
+        $('#gridEpoch').textContent = this.epoch;
+        $('#gridError').textContent = error !== undefined ? error : '\u2014';
+      }
+
+      loadPreset(type) {
+        this.reset();
+        if (type === 'hv') {
+          // Horizontal line patterns (Class A)
+          for (let k = 0; k < 3; k++) {
+            const pattern = new Array(400).fill(0);
+            const row = 8 + k * 2;
+            for (let c = 3; c < 17; c++) {
+              pattern[row * 20 + c] = 1;
+            }
+            this.samplesA.push({ inputs: pattern, target: 0 });
+          }
+          // Vertical line patterns (Class B)
+          for (let k = 0; k < 3; k++) {
+            const pattern = new Array(400).fill(0);
+            const col = 8 + k * 2;
+            for (let r = 3; r < 17; r++) {
+              pattern[r * 20 + col] = 1;
+            }
+            this.samplesB.push({ inputs: pattern, target: 1 });
+          }
+        } else if (type === 'tl') {
+          // T shape (Class A)
+          for (let offset = -1; offset <= 1; offset++) {
+            const pattern = new Array(400).fill(0);
+            const cx = 10 + offset;
+            for (let c = cx - 3; c <= cx + 3; c++) {
+              if (c >= 0 && c < 20) pattern[5 * 20 + c] = 1;
+            }
+            for (let r = 5; r < 15; r++) {
+              pattern[r * 20 + cx] = 1;
+            }
+            this.samplesA.push({ inputs: pattern, target: 0 });
+          }
+          // L shape (Class B)
+          for (let offset = -1; offset <= 1; offset++) {
+            const pattern = new Array(400).fill(0);
+            const cx = 10 + offset;
+            for (let r = 5; r < 15; r++) {
+              pattern[r * 20 + cx] = 1;
+            }
+            for (let c = cx; c <= cx + 4; c++) {
+              if (c >= 0 && c < 20) pattern[14 * 20 + c] = 1;
+            }
+            this.samplesB.push({ inputs: pattern, target: 1 });
+          }
+        }
+        this.updateStats();
+      }
+    }
+
+    /* ═══════════════════════════════════════════
+       2D BOUNDARY DEMO CONTROLLER
+       ═══════════════════════════════════════════ */
+    class BoundaryDemoController {
+      constructor() {
+        this.canvas = $('#boundaryCanvas');
+        this.W = 400;
+        this.H = 400;
+        this.ctx = setupHiDPICanvas(this.canvas, this.W, this.H);
+        this.perceptron = new Perceptron(2, 0.1);
+        this.dataset = [];
+        this.epoch = 0;
+        this.training = false;
+        this.animFrame = null;
+        this.currentPreset = 'AND';
+        this.customMode = false;
+        this.customClass = 1;
+        this.init();
+      }
+
+      init() {
+        const presetBtns = { AND: '#presetAND', OR: '#presetOR', XOR: '#presetXOR', CUSTOM: '#presetCustom' };
+        for (const [name, sel] of Object.entries(presetBtns)) {
+          $(sel).addEventListener('click', () => {
+            Object.values(presetBtns).forEach(s => $(s).classList.remove('active'));
+            $(sel).classList.add('active');
+            if (name === 'CUSTOM') {
+              this.customMode = true;
+              this.currentPreset = 'CUSTOM';
+              this.resetState();
+            } else {
+              this.customMode = false;
+              this.currentPreset = name;
+              this.loadPreset(name);
+            }
+          });
+        }
+
+        $('#bdTrain').addEventListener('click', () => this.toggleTraining());
+        $('#bdStep').addEventListener('click', () => this.step());
+        $('#bdReset').addEventListener('click', () => {
+          if (this.customMode) {
+            this.resetState();
+          } else {
+            this.loadPreset(this.currentPreset);
+          }
+        });
+
+        $('#bdSpeed').addEventListener('input', (e) => {
+          $('#bdSpeedVal').textContent = e.target.value;
+        });
+        $('#bdLR').addEventListener('input', (e) => {
+          this.perceptron.learningRate = parseFloat(e.target.value);
+          $('#bdLRVal').textContent = parseFloat(e.target.value).toFixed(2);
+        });
+
+        // Canvas click for custom mode
+        this.canvas.addEventListener('click', (e) => {
+          if (!this.customMode || this.training) return;
+          const rect = this.canvas.getBoundingClientRect();
+          const x = (e.clientX - rect.left) / rect.width;
+          const y = (e.clientY - rect.top) / rect.height;
+          this.dataset.push({ inputs: [x, y], target: this.customClass });
+          this.customClass = 1 - this.customClass;
+          this.render();
+        });
+
+        this.loadPreset('AND');
+      }
+
+      loadPreset(name) {
+        this.resetState();
+        const presets = {
+          AND: [
+            { inputs: [0.2, 0.2], target: 0 },
+            { inputs: [0.2, 0.8], target: 0 },
+            { inputs: [0.8, 0.2], target: 0 },
+            { inputs: [0.8, 0.8], target: 1 },
+          ],
+          OR: [
+            { inputs: [0.2, 0.2], target: 0 },
+            { inputs: [0.2, 0.8], target: 1 },
+            { inputs: [0.8, 0.2], target: 1 },
+            { inputs: [0.8, 0.8], target: 1 },
+          ],
+          XOR: [
+            { inputs: [0.2, 0.2], target: 0 },
+            { inputs: [0.2, 0.8], target: 1 },
+            { inputs: [0.8, 0.2], target: 1 },
+            { inputs: [0.8, 0.8], target: 0 },
+          ],
+        };
+        this.dataset = presets[name] || [];
+        this.render();
+      }
+
+      resetState() {
+        this.stopTraining();
+        this.epoch = 0;
+        this.perceptron.reset();
+        if (this.customMode) {
+          this.dataset = [];
+          this.customClass = 1;
+        }
+        this.updateStats(undefined);
+        $('#xorWarning').classList.remove('visible');
+        this.render();
+      }
+
+      toggleTraining() {
+        if (this.training) {
+          this.stopTraining();
+          return;
+        }
+        if (this.dataset.length === 0) return;
+        this.training = true;
+        $('#bdTrain').textContent = 'STOP';
+        this.trainLoop();
+      }
+
+      stopTraining() {
+        this.training = false;
+        if (this.animFrame) cancelAnimationFrame(this.animFrame);
+        this.animFrame = null;
+        $('#bdTrain').textContent = 'TRAIN';
+      }
+
+      trainLoop() {
+        if (!this.training) return;
+        const speed = parseInt($('#bdSpeed').value);
+        let error = 0;
+        for (let i = 0; i < speed; i++) {
+          error = this.perceptron.trainEpoch(this.dataset);
+          this.epoch++;
+        }
+        this.updateStats(error);
+        this.render();
+
+        if (this.currentPreset === 'XOR' && this.epoch > 200) {
+          $('#xorWarning').classList.add('visible');
+        }
+
+        if (error === 0 && this.currentPreset !== 'XOR') {
+          this.stopTraining();
+          return;
+        }
+
+        this.animFrame = requestAnimationFrame(() => this.trainLoop());
+      }
+
+      step() {
+        if (this.dataset.length === 0) return;
+        const error = this.perceptron.trainEpoch(this.dataset);
+        this.epoch++;
+        this.updateStats(error);
+        this.render();
+      }
+
+      updateStats(error) {
+        $('#bdEpoch').textContent = this.epoch;
+        $('#bdError').textContent = error !== undefined ? error : '\u2014';
+        this.updateEquation();
+      }
+
+      updateEquation() {
+        const w = this.perceptron.weights;
+        const b = this.perceptron.bias;
+        $('#eqText').textContent =
+          w[0].toFixed(2) + 'x\u2081 + ' + w[1].toFixed(2) + 'x\u2082 + ' + b.toFixed(2) + ' = 0';
+      }
+
+      render() {
+        const ctx = this.ctx;
+        const W = this.W;
+        const H = this.H;
+
+        ctx.fillStyle = '#0a0a0a';
+        ctx.fillRect(0, 0, W, H);
+        drawOscGrid(ctx, W, H);
+
+        // Decision regions
+        if (this.dataset.length > 0) {
+          const step = 8;
+          for (let px = 0; px < W; px += step) {
+            for (let py = 0; py < H; py += step) {
+              const x = px / W;
+              const y = py / H;
+              const prediction = this.perceptron.predict([x, y]);
+              ctx.fillStyle = prediction === 1
+                ? 'rgba(255, 176, 0, 0.06)'
+                : 'rgba(0, 255, 65, 0.04)';
+              ctx.fillRect(px, py, step, step);
+            }
+          }
+        }
+
+        // Decision boundary line
+        if (this.dataset.length > 0) {
+          const w = this.perceptron.weights;
+          const b = this.perceptron.bias;
+
+          if (Math.abs(w[1]) > 1e-10) {
+            const x0 = 0, x1 = 1;
+            const y0 = -(w[0] * x0 + b) / w[1];
+            const y1 = -(w[0] * x1 + b) / w[1];
+
+            ctx.strokeStyle = '#ffb000';
+            ctx.lineWidth = 2;
+            ctx.shadowColor = '#ffb000';
+            ctx.shadowBlur = 8;
+            ctx.beginPath();
+            ctx.moveTo(x0 * W, y0 * H);
+            ctx.lineTo(x1 * W, y1 * H);
+            ctx.stroke();
+            ctx.shadowBlur = 0;
+          } else if (Math.abs(w[0]) > 1e-10) {
+            const xLine = -b / w[0];
+            ctx.strokeStyle = '#ffb000';
+            ctx.lineWidth = 2;
+            ctx.shadowColor = '#ffb000';
+            ctx.shadowBlur = 8;
+            ctx.beginPath();
+            ctx.moveTo(xLine * W, 0);
+            ctx.lineTo(xLine * W, H);
+            ctx.stroke();
+            ctx.shadowBlur = 0;
+          }
+        }
+
+        // Data points
+        for (const sample of this.dataset) {
+          const px = sample.inputs[0] * W;
+          const py = sample.inputs[1] * H;
+          const isClassA = sample.target === 0;
+
+          ctx.beginPath();
+          ctx.arc(px, py, 8, 0, Math.PI * 2);
+          ctx.fillStyle = isClassA ? '#00ff41' : '#ffb000';
+          ctx.shadowColor = isClassA ? '#00ff41' : '#ffb000';
+          ctx.shadowBlur = 12;
+          ctx.fill();
+          ctx.shadowBlur = 0;
+
+          ctx.beginPath();
+          ctx.arc(px, py, 3, 0, Math.PI * 2);
+          ctx.fillStyle = '#0a0a0a';
+          ctx.fill();
+        }
+      }
+    }
+
+    /* ═══════════════════════════════════════════
+       XOR DEMO CONTROLLER
+       ═══════════════════════════════════════════ */
+    class XORController {
+      constructor() {
+        this.canvas = $('#xorCanvas');
+        this.W = 280;
+        this.H = 280;
+        this.ctx = setupHiDPICanvas(this.canvas, this.W, this.H);
+
+        this.points = [
+          { x: 0.2, y: 0.2, label: 0 },
+          { x: 0.2, y: 0.8, label: 1 },
+          { x: 0.8, y: 0.2, label: 1 },
+          { x: 0.8, y: 0.8, label: 0 },
+        ];
+
+        this.lineAngle = Math.PI / 4;
+        this.lineOffset = 0.5;
+        this.dragging = false;
+
+        this.init();
+        this.render();
+        this.drawSolution();
+      }
+
+      init() {
+        const canvas = this.canvas;
+
+        canvas.addEventListener('mousedown', (e) => {
+          this.dragging = true;
+        });
+        canvas.addEventListener('touchstart', (e) => {
+          e.preventDefault();
+          this.dragging = true;
+        }, { passive: false });
+
+        document.addEventListener('mousemove', (e) => this.onDrag(e));
+        document.addEventListener('touchmove', (e) => this.onDrag(e), { passive: false });
+
+        document.addEventListener('mouseup', () => this.dragging = false);
+        document.addEventListener('touchend', () => this.dragging = false);
+      }
+
+      onDrag(e) {
+        if (!this.dragging) return;
+        let clientX, clientY;
+        if (e.touches) {
+          clientX = e.touches[0].clientX;
+          clientY = e.touches[0].clientY;
+        } else {
+          clientX = e.clientX;
+          clientY = e.clientY;
+        }
+
+        const rect = this.canvas.getBoundingClientRect();
+        const normX = (clientX - rect.left) / rect.width;
+        const normY = (clientY - rect.top) / rect.height;
+
+        this.lineAngle = normX * Math.PI;
+        this.lineOffset = normY;
+
+        this.render();
+      }
+
+      classify(px, py) {
+        const val = Math.cos(this.lineAngle) * px + Math.sin(this.lineAngle) * py - this.lineOffset;
+        return val >= 0 ? 1 : 0;
+      }
+
+      render() {
+        const ctx = this.ctx;
+        const W = this.W;
+        const H = this.H;
+
+        ctx.fillStyle = '#0a0a0a';
+        ctx.fillRect(0, 0, W, H);
+        drawOscGrid(ctx, W, H, 'rgba(255,176,0,0.05)');
+
+        // Decision regions
+        const step = 10;
+        for (let px = 0; px < W; px += step) {
+          for (let py = 0; py < H; py += step) {
+            const c = this.classify(px / W, py / H);
+            ctx.fillStyle = c === 1 ? 'rgba(255,176,0,0.06)' : 'rgba(0,255,65,0.04)';
+            ctx.fillRect(px, py, step, step);
+          }
+        }
+
+        // Decision boundary line
+        const a = this.lineAngle;
+        const d = this.lineOffset;
+        const cosA = Math.cos(a);
+        const sinA = Math.sin(a);
+
+        const linePoints = [];
+        if (Math.abs(sinA) > 1e-6) {
+          const y0 = (d - cosA * 0) / sinA;
+          if (y0 >= 0 && y0 <= 1) linePoints.push([0, y0]);
+          const y1 = (d - cosA * 1) / sinA;
+          if (y1 >= 0 && y1 <= 1) linePoints.push([1, y1]);
+        }
+        if (Math.abs(cosA) > 1e-6) {
+          const x0 = (d - sinA * 0) / cosA;
+          if (x0 > 0 && x0 < 1) linePoints.push([x0, 0]);
+          const x1 = (d - sinA * 1) / cosA;
+          if (x1 > 0 && x1 < 1) linePoints.push([x1, 1]);
+        }
+
+        if (linePoints.length >= 2) {
+          ctx.strokeStyle = '#ffb000';
+          ctx.lineWidth = 2;
+          ctx.shadowColor = '#ffb000';
+          ctx.shadowBlur = 10;
+          ctx.beginPath();
+          ctx.moveTo(linePoints[0][0] * W, linePoints[0][1] * H);
+          ctx.lineTo(linePoints[1][0] * W, linePoints[1][1] * H);
+          ctx.stroke();
+          ctx.shadowBlur = 0;
+        }
+
+        // Points and misclassification
+        let miscount = 0;
+        for (const p of this.points) {
+          const predicted = this.classify(p.x, p.y);
+          const correct = predicted === p.label;
+          if (!correct) miscount++;
+
+          const px = p.x * W;
+          const py = p.y * H;
+
+          ctx.beginPath();
+          ctx.arc(px, py, 12, 0, Math.PI * 2);
+          ctx.fillStyle = p.label === 1 ? '#ffb000' : '#00ff41';
+          ctx.shadowColor = p.label === 1 ? '#ffb000' : '#00ff41';
+          ctx.shadowBlur = 12;
+          ctx.fill();
+          ctx.shadowBlur = 0;
+
+          ctx.beginPath();
+          ctx.arc(px, py, 5, 0, Math.PI * 2);
+          ctx.fillStyle = '#0a0a0a';
+          ctx.fill();
+
+          // Misclassification X marker
+          if (!correct) {
+            ctx.strokeStyle = '#ff3333';
+            ctx.lineWidth = 2;
+            ctx.shadowColor = '#ff3333';
+            ctx.shadowBlur = 6;
+            ctx.beginPath();
+            ctx.moveTo(px - 6, py - 6); ctx.lineTo(px + 6, py + 6);
+            ctx.moveTo(px + 6, py - 6); ctx.lineTo(px - 6, py + 6);
+            ctx.stroke();
+            ctx.shadowBlur = 0;
+          }
+        }
+
+        $('#xorMiscount').textContent = miscount;
+      }
+
+      drawSolution() {
+        const canvas = $('#solutionCanvas');
+        const W = 280, H = 280;
+        const ctx = setupHiDPICanvas(canvas, W, H);
+
+        ctx.fillStyle = '#0a0a0a';
+        ctx.fillRect(0, 0, W, H);
+        drawOscGrid(ctx, W, H, 'rgba(0,255,65,0.05)');
+
+        // Region coloring: XOR solved by two lines
+        const step = 6;
+        for (let px = 0; px < W; px += step) {
+          for (let py = 0; py < H; py += step) {
+            const x = px / W;
+            const y = py / H;
+            const s1 = x + y - 0.5;
+            const s2 = x + y - 1.5;
+            const inXorRegion = s1 > 0 && s2 < 0;
+            ctx.fillStyle = inXorRegion
+              ? 'rgba(0, 255, 65, 0.1)'
+              : 'rgba(255, 176, 0, 0.04)';
+            ctx.fillRect(px, py, step, step);
+          }
+        }
+
+        // Two decision lines
+        ctx.setLineDash([6, 4]);
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = '#00ff41';
+        ctx.shadowColor = '#00ff41';
+        ctx.shadowBlur = 6;
+
+        ctx.beginPath();
+        ctx.moveTo(0, 0.5 * H);
+        ctx.lineTo(0.5 * W, 0);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.moveTo(0.5 * W, H);
+        ctx.lineTo(W, 0.5 * H);
+        ctx.stroke();
+
+        ctx.shadowBlur = 0;
+        ctx.setLineDash([]);
+
+        // Points with check marks
+        const points = [
+          { x: 0.2, y: 0.2, label: 0 },
+          { x: 0.2, y: 0.8, label: 1 },
+          { x: 0.8, y: 0.2, label: 1 },
+          { x: 0.8, y: 0.8, label: 0 },
+        ];
+
+        for (const p of points) {
+          const px = p.x * W;
+          const py = p.y * H;
+
+          ctx.beginPath();
+          ctx.arc(px, py, 10, 0, Math.PI * 2);
+          ctx.fillStyle = p.label === 1 ? '#00ff41' : '#ffb000';
+          ctx.shadowColor = p.label === 1 ? '#00ff41' : '#ffb000';
+          ctx.shadowBlur = 10;
+          ctx.fill();
+          ctx.shadowBlur = 0;
+
+          ctx.beginPath();
+          ctx.arc(px, py, 4, 0, Math.PI * 2);
+          ctx.fillStyle = '#0a0a0a';
+          ctx.fill();
+
+          ctx.strokeStyle = '#00ff41';
+          ctx.lineWidth = 2;
+          ctx.shadowColor = '#00ff41';
+          ctx.shadowBlur = 4;
+          ctx.beginPath();
+          ctx.moveTo(px - 4, py);
+          ctx.lineTo(px - 1, py + 3);
+          ctx.lineTo(px + 5, py - 4);
+          ctx.stroke();
+          ctx.shadowBlur = 0;
+        }
+      }
+    }
+
+    /* ═══════════════════════════════════════════
+       INITIALIZATION
+       ═══════════════════════════════════════════ */
+    document.addEventListener('DOMContentLoaded', () => {
+      new ScrollManager();
+      initTimeline();
+      initGridCells();
+
+      new GridDemoController();
+      new BoundaryDemoController();
+      new XORController();
+
+      initHero();
+    });
+  </script>
+</body>
+</html>
