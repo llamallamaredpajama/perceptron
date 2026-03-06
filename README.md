@@ -2,7 +2,7 @@
 
 An interactive exploration of Frank Rosenblatt's 1957 Perceptron -- the first machine that could learn. Built as a single HTML file with zero dependencies.
 
-**[Live Demo](https://perceptron-demo.vercel.app)** (placeholder -- updated after deploy)
+**[Live Demo](https://perceptron-umber.vercel.app)**
 
 ## What's Inside
 
